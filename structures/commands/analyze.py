@@ -69,6 +69,9 @@ def _process_image(image_path, model_info, class_names, conf, alpha):
     Ejecuta un modelo sobre una imagen: guarda la predicción con máscaras
     y un CSV de detecciones en analyze/output/<imagen>/<modelo>/.
 
+    Guarda también detections_original.csv, con la clase que predijo el
+    modelo antes de aplicar la regla de muro genérico.
+
     Retorna el dict de fila para la tabla resumen.
     """
     img_base   = os.path.splitext(os.path.basename(image_path))[0]
@@ -83,26 +86,23 @@ def _process_image(image_path, model_info, class_names, conf, alpha):
 
     # Imagen con máscaras
     pred_path = os.path.join(output_dir, f'{img_base}_pred.jpg')
-    total = draw.draw_masks(result, pred_path, class_names, alpha=alpha)
+    total = draw.draw_masks(result, pred_path, class_names, alpha=alpha,
+                            generic_walls=True)
 
-    # Conteo por clase
-    counts = {name: 0 for name in class_names}
-    if result.boxes is not None and len(result.boxes) > 0:
-        for cls_id in result.boxes.cls.tolist():
-            counts[class_names[int(cls_id)]] += 1
-
-    row = {'model': model_name}
-    row.update(counts)
-    row['TOTAL'] = total
+    # Conteo por clase: con la regla de muro genérico y sin ella
+    original, counts = config.count_detections(result, class_names)
+    row = {'model': model_name, **counts, 'TOTAL': total}
 
     # CSV individual por modelo e imagen
-    df = pd.DataFrame([row])
-    df.to_csv(os.path.join(output_dir, 'detections.csv'), index=False)
+    pd.DataFrame([row]).to_csv(
+        os.path.join(output_dir, 'detections.csv'), index=False)
+    pd.DataFrame([{'model': model_name, **original, 'TOTAL': total}]).to_csv(
+        os.path.join(output_dir, 'detections_original.csv'), index=False)
 
     return row
 
 
-def _rebuild_summary(img_base, class_names):
+def _rebuild_summary(img_base, class_names, original=False):
     """
     Lee todos los detections.csv que existan en las subcarpetas de modelos
     de una imagen y genera el summary.csv consolidado, ordenado por el
@@ -110,7 +110,12 @@ def _rebuild_summary(img_base, class_names):
 
     Así el summary siempre refleja todos los modelos que se han usado sobre
     esa imagen, no solo los de la última corrida.
+
+    Con original=True usa detections_original.csv (clase que predijo el
+    modelo, sin muro genérico) y escribe summary_original.csv.
     """
+    det_name     = 'detections_original.csv' if original else 'detections.csv'
+    summary_name = 'summary_original.csv' if original else 'summary.csv'
     img_dir = os.path.join(config.ANALYZE_OUTPUT, img_base)
     if not os.path.isdir(img_dir):
         return None
@@ -124,7 +129,7 @@ def _rebuild_summary(img_base, class_names):
 
     rows = []
     for model_name in sorted(os.listdir(img_dir)):
-        det_csv = os.path.join(img_dir, model_name, 'detections.csv')
+        det_csv = os.path.join(img_dir, model_name, det_name)
         if not os.path.isfile(det_csv):
             continue
 
@@ -143,9 +148,13 @@ def _rebuild_summary(img_base, class_names):
 
     df = pd.DataFrame(rows)
 
+    # Los detections.csv anteriores a muro_albanileria no traen esa columna.
+    for name in config.output_class_names(class_names):
+        df[name] = df[name].fillna(0).astype(int) if name in df.columns else 0
+
     # Asegurar que TOTAL exista
     if 'TOTAL' not in df.columns:
-        df['TOTAL'] = df[[n for n in class_names if n in df.columns]].sum(axis=1)
+        df['TOTAL'] = df[config.output_class_names(class_names)].sum(axis=1)
 
     # Ordenar por ranking del leaderboard (rank 1 primero)
     df = df.sort_values('rank', ascending=True).reset_index(drop=True)
@@ -154,7 +163,7 @@ def _rebuild_summary(img_base, class_names):
     df = df.drop(columns=['rank'])
 
     # Guardar el summary en la carpeta de la imagen
-    summary_path = os.path.join(img_dir, 'summary.csv')
+    summary_path = os.path.join(img_dir, summary_name)
     df.to_csv(summary_path, index=False)
 
     return df
@@ -162,6 +171,7 @@ def _rebuild_summary(img_base, class_names):
 
 def run(args):
     class_names = config.load_class_names()
+    output_names = config.output_class_names(class_names)
 
     # Imágenes de entrada
     images, error = _input_images()
@@ -201,7 +211,7 @@ def run(args):
                 image_path, model, class_names, args.conf, args.alpha)
 
             detail = ', '.join(
-                f'{n}={row[n]}' for n in class_names if row[n])
+                f'{n}={row[n]}' for n in output_names if row[n])
             print(f'  {os.path.basename(image_path):<25} '
                   f'[{row["TOTAL"]:>3} obj] {detail}')
 
@@ -213,6 +223,7 @@ def run(args):
 
     for image_path in images:
         img_base = os.path.splitext(os.path.basename(image_path))[0]
+        _rebuild_summary(img_base, class_names, original=True)
         df = _rebuild_summary(img_base, class_names)
 
         if df is None or df.empty:
@@ -222,7 +233,7 @@ def run(args):
         print(f'\n  {img_base}:')
 
         # Columnas con al menos una detección en esta imagen
-        active_classes = [n for n in class_names if df[n].sum() > 0]
+        active_classes = [n for n in output_names if df[n].sum() > 0]
 
         print(f'    {"modelo":<25} ', end='')
         for name in active_classes:
@@ -239,18 +250,20 @@ def run(args):
         summary_path = os.path.join(config.ANALYZE_OUTPUT, img_base,
                                     'summary.csv')
         print(f'    Guardado: {summary_path}')
+        print(f'    Sin muro genérico: '
+              f'{os.path.join(os.path.dirname(summary_path), "summary_original.csv")}')
 
         # Gráfica de barras agrupadas por clase si hay más de un modelo
         if len(df) > 1:
             counts_per_model = {}
             for _, row in df.iterrows():
                 counts_per_model[row['model']] = [
-                    int(row.get(n, 0)) for n in class_names]
+                    int(row.get(n, 0)) for n in output_names]
 
             chart_path = os.path.join(config.ANALYZE_OUTPUT, img_base,
                                       'comparison.png')
             plots.analyze_comparison(
-                class_names, counts_per_model, chart_path,
+                output_names, counts_per_model, chart_path,
                 title=f'Detecciones por clase — {img_base}')
 
     print(f'\nResultados visuales en: {config.ANALYZE_OUTPUT}')

@@ -9,9 +9,14 @@ __pycache__/
 .env
 
 # ------------------------------------------------------------------
-# Modelos base de YOLO (pretrained): pesan mucho y se descargan solos
+# Pesos de modelos: ninguno se sube (entrenados, archivados ni base)
 # ------------------------------------------------------------------
-/yolo*.pt
+*.pt
+*.pth
+*.onnx
+*.engine
+*.torchscript
+weights/
 
 # Cache de anotaciones de Ultralytics (dataset/labels.cache)
 *.cache
@@ -24,10 +29,18 @@ dataset/*
 !dataset/data.yaml
 
 # ------------------------------------------------------------------
-# Imágenes: todas se regeneran con los comandos del proyecto
+# Carpetas de salida con imágenes: se regeneran con los comandos
 # ------------------------------------------------------------------
-# benchmark_results/  -> `benchmark` (74 MB de JPEG de predicciones)
-# confusion_matrices/ -> `matrices`
+benchmark_results/
+confusion_matrices/
+predicciones/
+analyze/input/
+analyze/output/
+measure_output/
+
+# ------------------------------------------------------------------
+# Imágenes sueltas en cualquier otra carpeta
+# ------------------------------------------------------------------
 *.jpg
 *.jpeg
 *.png
@@ -44,6 +57,7 @@ dataset/*
 # models/<nombre>/args.yaml     configuración de cada entrenamiento
 # models/<nombre>/results.csv   curvas de entrenamiento
 # models/dataset_state.txt      fingerprint del dataset
+# (las imágenes y los pesos de models/ quedan fuera por las reglas de arriba)
 
 # ------------------------------------------------------------------
 # Sistema operativo y editores

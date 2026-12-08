@@ -11,9 +11,12 @@ import numpy as np
 from . import config
 
 
-def draw_masks(result, target, class_names, alpha=0.4):
+def draw_masks(result, target, class_names, alpha=0.4, generic_walls=False):
     """
     Save the image with filled masks, boxes and labels.
+
+    With generic_walls, low-confidence muro_kk / muro_pandereta are drawn as
+    config.GENERIC_WALL.
 
     Returns how many objects were drawn. If the model detected nothing, the
     original image is saved unchanged.
@@ -37,20 +40,25 @@ def draw_masks(result, target, class_names, alpha=0.4):
     # Highest to lowest confidence: the most certain ends up drawn on top
     order = sorted(range(len(classes)), key=lambda i: confs[i], reverse=True)
 
+    def label_of(i):
+        cls_id = int(classes[i])
+        if generic_walls:
+            return config.prediction_label(cls_id, confs[i], class_names)
+        return class_names[cls_id], config.CLASS_COLORS_BGR[cls_id]
+
     overlay = img.copy()
     for i in order:
         pts = np.array(polygons[i], dtype=np.int32)
         if len(pts) >= 3:
-            cv2.fillPoly(overlay, [pts], config.CLASS_COLORS_BGR[int(classes[i])])
+            cv2.fillPoly(overlay, [pts], label_of(i)[1])
     img = cv2.addWeighted(overlay, alpha, img, 1 - alpha, 0)
 
     for i in order:
-        cls_id = int(classes[i])
-        color  = config.CLASS_COLORS_BGR[cls_id]
+        name, color = label_of(i)
         x1, y1, x2, y2 = [int(v) for v in boxes[i]]
         cv2.rectangle(img, (x1, y1), (x2, y2), color, thickness, cv2.LINE_AA)
 
-        label = f'{class_names[cls_id]} {confs[i]:.2f}'
+        label = f'{name} {confs[i]:.2f}'
         (tw, th), baseline = cv2.getTextSize(
             label, cv2.FONT_HERSHEY_SIMPLEX, scale, thickness)
         y_label = max(y1, th + 6)

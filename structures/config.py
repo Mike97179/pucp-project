@@ -120,6 +120,50 @@ CLASS_COLORS_HEX = [
 ]
 
 
+# Muro KK o pandereta con confianza baja: a veces ni a simple vista se
+# distinguen, así que en las predicciones se reportan como muro genérico.
+# Solo afecta a lo que se muestra (predict, analyze); las métricas y el
+# benchmark siguen con las 7 clases de las etiquetas.
+# Sin ñ: las fuentes de OpenCV no la dibujan.
+GENERIC_WALL           = 'muro_albanileria'
+GENERIC_WALL_SOURCES   = ('muro_kk', 'muro_pandereta')
+GENERIC_WALL_MIN_CONF  = 0.40   # por debajo de esto pasa a muro genérico
+GENERIC_WALL_COLOR_BGR = (160, 160, 160)   # gris
+
+
+def output_class_names(class_names):
+    """Clases que pueden aparecer en las predicciones mostradas."""
+    return list(class_names) + [GENERIC_WALL]
+
+
+def prediction_label(cls_id, conf, class_names):
+    """Nombre y color con que se muestra una predicción."""
+    name = class_names[cls_id]
+    if name in GENERIC_WALL_SOURCES and conf < GENERIC_WALL_MIN_CONF:
+        return GENERIC_WALL, GENERIC_WALL_COLOR_BGR
+    return name, CLASS_COLORS_BGR[cls_id]
+
+
+def count_detections(result, class_names):
+    """
+    Conteo por clase de un resultado de YOLO, en dos versiones.
+
+    Retorna (original, adjusted): `original` usa la clase que predijo el
+    modelo; `adjusted` aplica la regla de muro genérico.  Ambos dicts tienen
+    las mismas claves (output_class_names) para que los CSV sean comparables.
+    """
+    names    = output_class_names(class_names)
+    original = {n: 0 for n in names}
+    adjusted = {n: 0 for n in names}
+    if result.boxes is not None and len(result.boxes) > 0:
+        for cls_id, conf in zip(result.boxes.cls.tolist(),
+                                result.boxes.conf.tolist()):
+            cls_id = int(cls_id)
+            original[class_names[cls_id]] += 1
+            adjusted[prediction_label(cls_id, conf, class_names)[0]] += 1
+    return original, adjusted
+
+
 def matrix_labels(names):
     """Nombres de clase más la fila/columna extra 'fondo' que agrega Ultralytics."""
     return list(names) + ['fondo']

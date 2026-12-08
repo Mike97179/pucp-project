@@ -89,11 +89,16 @@ def rebuild_predict_summary(class_names=None, predict_dir=None):
     if not os.path.isdir(predict_dir):
         return None
 
+    # Contra las etiquetas se compara la clase original: las etiquetas no
+    # tienen muro genérico.  Las carpetas anteriores a ese cambio solo
+    # traen detection_counts.csv, que entonces era la clase original.
     model_data = {}
     for entry in sorted(os.listdir(predict_dir)):
-        det_csv = os.path.join(predict_dir, entry, 'detection_counts.csv')
-        if os.path.isfile(det_csv):
-            model_data[entry] = pd.read_csv(det_csv)
+        for name in ('detection_counts_original.csv', 'detection_counts.csv'):
+            det_csv = os.path.join(predict_dir, entry, name)
+            if os.path.isfile(det_csv):
+                model_data[entry] = pd.read_csv(det_csv)
+                break
 
     summary_csv = os.path.join(predict_dir, 'summary.csv')
     summary_png = os.path.join(predict_dir, 'summary.png')
@@ -199,23 +204,22 @@ def run(args):
     print(f'Salida   : {output}\n')
 
     model = YOLO(weights)
-    rows  = []
+    rows          = []   # con la regla de muro genérico
+    rows_original = []   # clase tal como la predijo el modelo
+    output_names  = config.output_class_names(class_names)
 
     for path in images:
         base   = os.path.splitext(os.path.basename(path))[0]
         result = model.predict(path, conf=args.conf, verbose=False)[0]
 
         target = os.path.join(output, f'{base}_pred.jpg')
-        total  = draw.draw_masks(result, target, class_names, alpha=args.alpha)
+        total  = draw.draw_masks(result, target, class_names, alpha=args.alpha,
+                                 generic_walls=True)
 
-        row    = {'image': os.path.basename(path)}
-        counts = {n: 0 for n in class_names}
-        if result.boxes is not None and len(result.boxes) > 0:
-            for cls_id in result.boxes.cls.tolist():
-                counts[class_names[int(cls_id)]] += 1
-        row.update(counts)
-        row['TOTAL'] = total
-        rows.append(row)
+        original, counts = config.count_detections(result, class_names)
+        image_name = os.path.basename(path)
+        rows.append({'image': image_name, **counts, 'TOTAL': total})
+        rows_original.append({'image': image_name, **original, 'TOTAL': total})
 
         detail = ', '.join(f'{n}={c}' for n, c in counts.items() if c)
         print(f'  {os.path.basename(path):<25} [{total:>3} obj] {detail}')
@@ -223,10 +227,13 @@ def run(args):
     df       = pd.DataFrame(rows)
     csv_path = os.path.join(output, 'detection_counts.csv')
     df.to_csv(csv_path, index=False)
+    original_csv = os.path.join(output, 'detection_counts_original.csv')
+    pd.DataFrame(rows_original).to_csv(original_csv, index=False)
 
     print(f'\nConteo guardado en: {csv_path}')
+    print(f'Conteo sin muro genérico (clase original): {original_csv}')
     print('\nTotales por clase:')
-    for name in class_names:
+    for name in output_names:
         total = int(df[name].sum())
         if total:
             print(f'  {name:<18} {total:>5}')
